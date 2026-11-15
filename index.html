@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>plant-strudel</title>
+    <style>
+      body { font-family: system-ui, sans-serif; max-width: 420px; margin: 2rem auto; padding: 0 1rem; background: #10170f; color: #dfe9d8; }
+      h1 { font-weight: 500; }
+      button { font-size: 1.2rem; padding: 0.6rem 2rem; cursor: pointer; }
+      .row { display: grid; grid-template-columns: 5.5rem 1fr 2.5rem auto; gap: 0.6rem; align-items: center; margin: 0.8rem 0; }
+      input[type='range'] { width: 100%; }
+      #status { opacity: 0.7; }
+      #status[data-status='online'] { color: #8fd38a; opacity: 1; }
+      small { opacity: 0.6; }
+    </style>
+  </head>
+  <body>
+    <h1>🌱 plant-strudel</h1>
+    <p><button id="call">Rufen</button> <span id="status">Bridge: offline</span></p>
+    <p id="mood">Stimmung: ruhig</p>
+
+    <div class="row"><label for="wasser">Wasser</label><input id="wasser" type="range" min="0" max="100" value="50" /><span id="wasser-val">50</span><label><input id="wasser-auto" type="checkbox" checked /> auto</label></div>
+    <div class="row"><label for="licht">Licht</label><input id="licht" type="range" min="0" max="100" value="50" /><span id="licht-val">50</span><label><input id="licht-auto" type="checkbox" checked /> auto</label></div>
+    <div class="row"><label for="temp">Temp</label><input id="temp" type="range" min="0" max="100" value="50" /><span id="temp-val">50</span><label><input id="temp-auto" type="checkbox" checked /> auto</label></div>
+    <div class="row"><label for="spannung">Spannung</label><input id="spannung" type="range" min="0" max="100" value="50" /><span id="spannung-val">50</span><label><input id="spannung-auto" type="checkbox" checked /> auto</label></div>
+    <p><small>Unruhe: <span id="unruhe">0</span> %</small></p>
+
+    <p><small>
+      <b>Wasser:</b> trocken = kurz, rau, Erde knistert · nass = lang, wabernd, Tropfen, Hall<br />
+      <b>Licht:</b> dunkel = tief, gedämpft · hell = hoch, offen, klar<br />
+      <b>Temp:</b> kalt = langsam, träges Vibrato · warm = schnell, Triller<br />
+      <b>Spannung:</b> Höhe = welche Zufalls-Variante · Schwankung (Unruhe) = ruhig: Ruf wie immer ·
+      unruhig: Töne wandern, Stottern, überraschende Rufe. Regler hin- und herwackeln = Pflanze anfassen.
+    </small></p>
+    <p><small>Regler bewegen = manueller Override; „auto“ anhaken = wieder Bridge-Werte.</small></p>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

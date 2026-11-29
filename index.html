@@ -3,37 +3,159 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>plant-strudel</title>
+    <title>Ohrwurm · plant-strudel</title>
     <style>
-      body { font-family: system-ui, sans-serif; max-width: 420px; margin: 2rem auto; padding: 0 1rem; background: #10170f; color: #dfe9d8; }
-      h1 { font-weight: 500; }
-      button { font-size: 1.2rem; padding: 0.6rem 2rem; cursor: pointer; }
-      .row { display: grid; grid-template-columns: 5.5rem 1fr 2.5rem auto; gap: 0.6rem; align-items: center; margin: 0.8rem 0; }
-      input[type='range'] { width: 100%; }
-      #status { opacity: 0.7; }
-      #status[data-status='online'] { color: #8fd38a; opacity: 1; }
-      small { opacity: 0.6; }
+      :root {
+        color-scheme: dark;
+        --bg: #0d130c;
+        --card: #151d14;
+        --line: #253122;
+        --text: #e3eddc;
+        --muted: #93a58a;
+        --accent: #8fd38a;
+        --warn: #e8b45a;
+        accent-color: var(--accent);
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0 auto;
+        max-width: 34rem;
+        padding: 1.5rem 1rem 3rem;
+        background: var(--bg);
+        color: var(--text);
+        font: 1rem/1.5 system-ui, sans-serif;
+      }
+
+      header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+      h1 { margin: 0; font-size: 1.5rem; font-weight: 600; }
+      h1 small { color: var(--muted); font-size: 0.85rem; font-weight: 400; margin-left: 0.4rem; }
+      h2 { margin: 0 0 0.8rem; color: var(--muted); font-size: 0.75rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+
+      #status {
+        display: inline-flex; align-items: center; gap: 0.45rem;
+        padding: 0.25rem 0.7rem; border: 1px solid var(--line); border-radius: 999px;
+        color: var(--muted); font-size: 0.85rem; white-space: nowrap;
+      }
+      #status::before { content: ''; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: #6b7a66; }
+      #status[data-status='online'] { color: var(--accent); }
+      #status[data-status='online']::before { background: var(--accent); }
+
+      .card { margin-top: 1rem; padding: 1.1rem 1.2rem; background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
+
+      button { font: inherit; color: inherit; cursor: pointer; }
+      button:focus-visible, input:focus-visible { outline: 3px solid var(--warn); outline-offset: 3px; }
+
+      #call {
+        width: 100%; padding: 0.9rem; border: 0; border-radius: 12px;
+        background: var(--accent); color: #0d130c; font-size: 1.2rem; font-weight: 600;
+        transition: transform 0.1s, filter 0.15s;
+      }
+      #call:hover { filter: brightness(1.08); }
+      #call:active { transform: scale(0.98); }
+
+      .need { margin-top: 1rem; }
+      #need { font-size: 1.1rem; font-weight: 500; }
+      .bar { height: 6px; margin-top: 0.5rem; background: var(--line); border-radius: 3px; overflow: hidden; }
+      #need-bar { width: 0; height: 100%; background: var(--warn); border-radius: 3px; transition: width 0.3s; }
+
+      .row { display: grid; grid-template-columns: 5.5rem 1fr 2.2rem auto; gap: 0.75rem; align-items: center; margin: 0.6rem 0; }
+      .row output { text-align: right; font-variant-numeric: tabular-nums; }
+      .row .auto { display: inline-flex; align-items: center; gap: 0.3rem; color: var(--muted); font-size: 0.85rem; }
+      input[type='range'] { width: 100%; margin: 0; }
+      .hint { margin: 0.8rem 0 0; color: var(--muted); font-size: 0.85rem; }
+
+      .tests { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; }
+      .tests button {
+        padding: 0.55rem 0.4rem; background: transparent;
+        border: 1px solid var(--line); border-radius: 10px; font-size: 0.95rem;
+        transition: background 0.15s, border-color 0.15s;
+      }
+      .tests button:hover { background: var(--line); }
+      .tests button[data-active] { border-color: var(--warn); }
+      .tests button[data-test='ok'][data-active] { border-color: var(--accent); }
+
+      details summary { cursor: pointer; font-weight: 500; }
+      details dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.4rem 1rem; margin: 0.9rem 0 0; font-size: 0.9rem; }
+      details dt { font-weight: 600; }
+      details dd { margin: 0; color: var(--muted); }
+      details p { margin: 0.9rem 0 0; color: var(--muted); font-size: 0.9rem; }
     </style>
   </head>
   <body>
-    <h1>🌱 plant-strudel</h1>
-    <p><button id="call">Rufen</button> <span id="status">Bridge: offline</span></p>
-    <p id="mood">Stimmung: ruhig</p>
+    <header>
+      <h1>🌱 Ohrwurm<small>plant-strudel</small></h1>
+      <span id="status">Bridge: offline</span>
+    </header>
 
-    <div class="row"><label for="wasser">Wasser</label><input id="wasser" type="range" min="0" max="100" value="50" /><span id="wasser-val">50</span><label><input id="wasser-auto" type="checkbox" checked /> auto</label></div>
-    <div class="row"><label for="licht">Licht</label><input id="licht" type="range" min="0" max="100" value="50" /><span id="licht-val">50</span><label><input id="licht-auto" type="checkbox" checked /> auto</label></div>
-    <div class="row"><label for="temp">Temp</label><input id="temp" type="range" min="0" max="100" value="50" /><span id="temp-val">50</span><label><input id="temp-auto" type="checkbox" checked /> auto</label></div>
-    <div class="row"><label for="spannung">Spannung</label><input id="spannung" type="range" min="0" max="100" value="50" /><span id="spannung-val">50</span><label><input id="spannung-auto" type="checkbox" checked /> auto</label></div>
-    <p><small>Unruhe: <span id="unruhe">0</span> %</small></p>
+    <section class="card" aria-label="Ruf">
+      <button id="call">Rufen</button>
+      <div class="need">
+        <div id="need" aria-live="polite">Bedürfnis: –</div>
+        <div class="bar" title="Dringlichkeit"><div id="need-bar"></div></div>
+      </div>
+    </section>
 
-    <p><small>
-      <b>Wasser:</b> trocken = kurz, rau, Erde knistert · nass = lang, wabernd, Tropfen, Hall<br />
-      <b>Licht:</b> dunkel = tief, gedämpft · hell = hoch, offen, klar<br />
-      <b>Temp:</b> kalt = langsam, träges Vibrato · warm = schnell, Triller<br />
-      <b>Spannung:</b> Höhe = welche Zufalls-Variante · Schwankung (Unruhe) = ruhig: Ruf wie immer ·
-      unruhig: Töne wandern, Stottern, überraschende Rufe. Regler hin- und herwackeln = Pflanze anfassen.
-    </small></p>
-    <p><small>Regler bewegen = manueller Override; „auto“ anhaken = wieder Bridge-Werte.</small></p>
+    <section class="card">
+      <h2>Sensoren</h2>
+      <div class="row">
+        <label for="wasser">💧 Wasser</label>
+        <input id="wasser" type="range" min="0" max="100" value="50" />
+        <output id="wasser-val" for="wasser">50</output>
+        <label class="auto"><input id="wasser-auto" type="checkbox" checked /> auto</label>
+      </div>
+      <div class="row">
+        <label for="licht">☀️ Licht</label>
+        <input id="licht" type="range" min="0" max="100" value="50" />
+        <output id="licht-val" for="licht">50</output>
+        <label class="auto"><input id="licht-auto" type="checkbox" checked /> auto</label>
+      </div>
+      <div class="row">
+        <label for="temp">🌡️ Temp</label>
+        <input id="temp" type="range" min="0" max="100" value="50" />
+        <output id="temp-val" for="temp">50</output>
+        <label class="auto"><input id="temp-auto" type="checkbox" checked /> auto</label>
+      </div>
+      <div class="row">
+        <label for="spannung">⚡ Spannung</label>
+        <input id="spannung" type="range" min="0" max="100" value="50" />
+        <output id="spannung-val" for="spannung">50</output>
+        <label class="auto"><input id="spannung-auto" type="checkbox" checked /> auto</label>
+      </div>
+      <p class="hint">Unruhe: <span id="unruhe">0</span> % · Regler bewegen = manuell, „auto“ = Werte von der Bridge.</p>
+    </section>
+
+    <section class="card">
+      <h2>Hörtest</h2>
+      <div class="tests">
+        <button data-test="ok">alles gut</button>
+        <button data-test="durst">Durst</button>
+        <button data-test="nass">zu nass</button>
+        <button data-test="dunkel">zu dunkel</button>
+        <button data-test="kalt">zu kalt</button>
+        <button data-test="heiss">zu warm</button>
+      </div>
+      <p class="hint">Spielt das Motiv unabhängig von den Sensoren. Umrandet = was die Pflanze gerade braucht.</p>
+    </section>
+
+    <section class="card">
+      <details>
+        <summary>Was bedeuten die Klänge?</summary>
+        <p>
+          Jeder Ruf = <b>Namensruf</b> (immer dieselbe Melodie; Dur = alles gut, Moll = etwas fehlt)
+          + <b>Motiv</b> für das dringendste Bedürfnis. Sehr dringend = Motiv zweimal.
+        </p>
+        <dl>
+          <dt>Durst</dt><dd>Wasser &lt; 35: trockenes Knistern, heiseres „khh khh khh“ nach unten</dd>
+          <dt>zu nass</dt><dd>Wasser &gt; 85: dumpf und wabernd wie unter Wasser, Blubbern</dd>
+          <dt>zu dunkel</dt><dd>Licht &lt; 30: ein langes, langsames Gähnen nach unten</dd>
+          <dt>zu kalt</dt><dd>Temp &lt; 30: zitterndes „brrrr“, Zähneklappern</dd>
+          <dt>zu warm</dt><dd>Temp &gt; 75: rhythmisches Hecheln</dd>
+          <dt>alles gut</dt><dd>vogelartiges Zwitschern</dd>
+          <dt>Spannung</dt><dd>verändert nur den Namensruf: Variante und Unruhe (Töne wandern, Stottern). Regler hin- und herwackeln = Pflanze anfassen.</dd>
+        </dl>
+      </details>
+    </section>
+
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

@@ -1,205 +1,244 @@
 // The plant's voice. Sensor values enter the pattern via ref(() => ...), which
 // Strudel evaluates at query time, i.e. the moment a call is triggered.
 //
-// Two levels:
-//  1. MOOD (personality): well-being picks which calls the plant makes, in
-//     which mode, and whether its glides rise (singing) or fall (whining).
-//  2. SENSORS (directly audible, continuous): each sensor owns its own
-//     sound qualities, so you can hear how wet / bright / warm it is:
-//       wasser: dry = short, raspy, crackling soil   wet = long, wobbly, dripping, reverb
-//       licht:  dark = low, closed, muffled mouth    bright = high, wide open, clear
-//       temp:   cold = slow and sluggish             warm = fast with a quick trill
-//  3. SPANNUNG (the plant's own randomness): the bioelectric base voltage.
-//       its level picks which random variant you hear (a different "take"),
-//       its fluctuation (unruhe) mutates the calls: calm = the call exactly
-//       as it is, restless = wandering pitches, stutters, unexpected calls.
-// Each button press plays exactly ONE call (see callHaps()).
-// ===== Edit MAPPING / MOODS to change how sensors shape the plant. =====
-import { stack, n, s, note, ref, reify, perlin, rand, irand } from '@strudel/web';
+// Goal: you should be able to HEAR WHAT THE PLANT IS MISSING. So instead of
+// every sensor nudging every sound a little, the plant says one thing per call:
+//
+//  1. NAME CALL: always the same melody (0-4-3), so you recognise the plant.
+//     Its delivery answers "is something wrong?":
+//       all good = bright, major, scooping up    need = dark, minor, sagging
+//  2. NEED MOTIF: the most urgent need gets its own unmistakable sound. Each
+//     need uses a different sound dimension, so they can't be confused:
+//       durst  (too dry)    texture  dry crackle + husky, falling "khh" coughs
+//       nass   (too wet)    filter   muffled, wobbling "under water" voice + bubbles
+//       dunkel (too dark)   pitch    one long, slow, breathy yawn sliding down
+//       kalt   (too cold)   tremble  shivering "brrrr" + chattering teeth
+//       heiss  (too warm)   breath   rhythmic panting
+//       ok                  -        happy chirp
+//     Very urgent needs (severity > URGENT) repeat their motif.
+//  3. SPANNUNG (the plant's own randomness) only varies the name call, so the
+//     need motif always stays clearly recognisable.
+// ===== Edit NEEDS / MOTIFS to change how the plant expresses itself. =====
+import { stack, n, s, ref, reify, perlin, rand, irand } from '@strudel/web';
 import { sensors } from './sensors.js';
 
-// ----- MAPPING -------------------------------------------------------------
 const lerp = (a, b, t) => a + (b - a) * t;
-const W = () => sensors.wasser;
-const L = () => sensors.licht;
-const T = () => sensors.temp;
-const U = () => sensors.unruhe; // derived from spannung fluctuations in sensors.js
+const clamp01 = (v) => Math.min(1, Math.max(0, v));
 
-export const BASE_CPS = 0.4; // cycles per second at temp = 0.5 (1 call = 1 cycle)
+/** Fixed tempo (1 cycle = 2 s): tempo no longer encodes a sensor, so it can't blur the motifs. */
+export const BASE_CPS = 0.5;
+export const cps = () => BASE_CPS;
 
-const map = {
-  // --- wasser: dry <-> wet ---
-  length: () => lerp(0.35, 1.3, W()), // syllable length: dry = clipped, wet = legato
-  rasp: () => lerp(0.35, 0, W()), // breath noise in the voice: dry = raspy/cracked
-  wobble: () => lerp(0.03, 0.45, W()), // vibrato depth: wet = liquid, gurgly warble
-  drops: () => lerp(1, 0.25, W()), // droplet layer thinning: 1 = none, 0.25 = many
-  crackle: () => Math.max(0, (0.5 - W()) / 0.5) * 0.15, // dry soil crackle below 50 %
-  room: () => lerp(0.02, 0.45, W()), // reverb send (room size fixed: no rebuild clicks)
-  sparsity: () => lerp(0.95, 0.15, W()), // echo "chatter" density (degradeBy)
-  droneGain: () => Math.max(0, (W() - 0.6) / 0.4) * 0.2, // drone only above ~60 %
-  // --- licht: dark <-> bright ---
-  pitch: () => Math.round(lerp(-3, 4, L())), // transposition in scale steps (5 = octave)
-  mouth: () => lerp(0.3, 3, L()), // how far the "mouth" filter opens (octaves)
-  lpf: () => lerp(900, 6000, L()), // base cutoff in Hz
-  // --- temp: cold <-> warm ---
-  tempo: () => lerp(0.6, 1.5, T()), // call speed factor
-  vibRate: () => lerp(2, 10, T()), // vibrato speed in Hz: cold = slow, warm = trill
-  // --- spannung: the plant's own randomness ---
-  variant: () => Math.round(sensors.spannung * 50), // voltage level -> random seed offset
-  jitter: () => lerp(0, 2.5, U()), // max random pitch deviation in scale steps
-  stutter: () => lerp(0, 0.5, U()), // chance a syllable stutters (plays twice as fast)
-  surprise: () => lerp(0, 0.6, U()), // chance of a different call than the expected one
-  // --- mood ---
-  // well-being 0..1: mostly water, then light, plus comfort (temp near the middle)
-  wellbeing: () => 0.55 * W() + 0.3 * L() + 0.15 * (1 - Math.abs(T() - 0.5) * 2),
+// ----- NEEDS ---------------------------------------------------------------
+// Severity is 0 inside the comfort zone and rises to 1 at the sensor's extreme.
+const below = (v, border) => clamp01((border - v) / border);
+const above = (v, border) => clamp01((v - border) / (1 - border));
+
+export const NEEDS = {
+  durst: { label: 'Durst (zu trocken)', severity: () => below(sensors.wasser, 0.35) },
+  nass: { label: 'zu nass', severity: () => above(sensors.wasser, 0.85) },
+  dunkel: { label: 'zu dunkel', severity: () => below(sensors.licht, 0.3) },
+  kalt: { label: 'zu kalt', severity: () => below(sensors.temp, 0.3) },
+  heiss: { label: 'zu warm', severity: () => above(sensors.temp, 0.75) },
 };
 
-/** Cycles per second for the current temperature. */
-export const cps = () => BASE_CPS * map.tempo();
+const ACTIVE_AT = 0.1; // a need must exceed this severity to be voiced
+const SWITCH_MARGIN = 0.15; // another need must be this much worse to take over
+const URGENT = 0.6; // above this the motif is repeated
+let current = null;
 
-// ----- MOOD (with hysteresis, so it doesn't flicker at the borders) ---------
-export const MOODS = ['unwohl', 'ruhig', 'fröhlich'];
-const BORDERS = [0.38, 0.62]; // well-being thresholds between moods
-const HYST = 0.04;
-let moodIdx = 1;
+/**
+ * The most urgent need, with hysteresis so it doesn't flicker between two needs.
+ * Returns { name: key of NEEDS or null, severity: 0..1, all: { key: severity } }.
+ */
+export function need() {
+  const all = Object.fromEntries(Object.entries(NEEDS).map(([k, d]) => [k, d.severity()]));
+  let top = null;
+  for (const k in all) if (all[k] > ACTIVE_AT && (!top || all[k] > all[top])) top = k;
 
-/** Current mood index (0 = unwohl, 1 = ruhig, 2 = fröhlich). */
-export function mood() {
-  const wb = map.wellbeing();
-  if (moodIdx > 0 && wb < BORDERS[moodIdx - 1] - HYST) moodIdx--;
-  else if (moodIdx < 2 && wb > BORDERS[moodIdx] + HYST) moodIdx++;
-  return moodIdx;
+  if (current && all[current] > ACTIVE_AT / 2) {
+    if (top && top !== current && all[top] > all[current] + SWITCH_MARGIN) current = top;
+  } else {
+    current = top;
+  }
+  return { name: current, severity: current ? all[current] : 0, all };
 }
 
-// ----- MOODS ---------------------------------------------------------------
-// The plant speaks in creature calls: 1-3 syllables per call (scale degrees,
-// ~ = pause, [a b] = quick double syllable, @ = drawn-out syllable).
-// The FIRST one is the plant's "name" call 0-4-3: same contour in every mood,
-// so you always recognise it, and its delivery tells you how it feels.
-const PHRASES = {
-  unwohl: [
-    '0@2 4@2 3@3 ~', // name call, slow and droopy
-    '4@3 ~', // long whine, sliding down
-    '2@2 ~ 1@2 ~', // weak whimper, whimper
-    '3@2 ~ 0@3', // moan
-  ],
-  ruhig: [
-    '0 4 3@2 ~', // name call
-    '2 ~ 4 ~', // "coo-ii?"
-    '[4 2] ~ 0 ~', // "pi-ru, ra"
-    '2 [4 5] ~ ~',
-  ],
-  fröhlich: [
-    '[0 4] 3 ~ [7 9]', // name call + happy chirp
-    '[4 7] ~ 9 ~', // "pi-pi-YAA!"
-    '7 [9 7] ~ 4',
-    '[4 4] 7 ~ [9 11]', // excited chatter
-  ],
+// ----- SPANNUNG: the plant's own randomness (name call only) ----------------
+const U = () => sensors.unruhe; // derived from spannung fluctuations in sensors.js
+const map = {
+  variant: () => Math.round(sensors.spannung * 50), // voltage level -> random seed offset
+  jitter: () => lerp(0, 1.5, U()), // max random pitch deviation in scale steps
+  stutter: () => lerp(0, 0.5, U()), // chance a syllable stutters (plays twice as fast)
 };
 
-// The mood's character. A natural, animal-like voice: a buzzy source
-// (sawtooth = vocal cords) plus a "mouth" filter envelope that opens and closes
-// on every syllable (how far it opens is set by licht, see callHaps). Unlike
-// Strudel's vowel() (narrow fixed bandpasses), this stays clear on high notes.
-//   penv > 0: scoops up into the note (singing), penv < 0: falls into it (whine)
-//   perlin/rand: small variation per syllable, so no two calls are identical
+// ----- SOUND BUILDING BLOCKS -----------------------------------------------
+// Natural instead of "pixelated": soft sources (sine/triangle) or filtered
+// noise instead of raw sawtooth/square, gentle attacks (no clicks), a little
+// breath noise, a slight living vibrato and enough room around everything.
+
+// "Mouth" filter envelope that opens and closes on every syllable, with low
+// resonance (high resonance sounds like a synth whistle).
 const mouth = (p, time) =>
-  p.lpattack(time).lpdecay(time * 4).lpsustain(0.35).resonance(5).hpf(180);
+  p.lpattack(time).lpdecay(time * 4).lpsustain(0.4).resonance(1.5).hpf(150);
 
-const STYLES = {
-  unwohl: (p) => mouth(p, 0.08) // whine that sags down
-    .scale('C4:minor:pentatonic')
-    .s('sawtooth')
-    .penv(perlin.range(-5, -3)).pattack(0.45)
-    .attack(0.06).decay(0.3).sustain(0.7).release(0.35)
+// A voice is never perfectly steady: slight vibrato plus a touch of breath.
+const alive = (p, breath = 0.08) => p.vib(perlin.range(4.5, 5.5)).vibmod(0.12).noise(breath);
+
+// Room size stays fixed everywhere: changing it rebuilds the reverb and clicks.
+const ROOMSIZE = 2.5;
+
+const NAME_CALL = '0 4 3@2 ~';
+
+/** The plant's name call. worried = something is missing. */
+function nameCall(worried) {
+  const degrees = reify(NAME_CALL)
+    .add(perlin.fast(7).range(-1, 1).mul(ref(map.jitter)).round()) // spannung: wandering pitch
+    .sometimesBy(ref(map.stutter), (x) => x.ply(2)); // spannung: stutter
+
+  const voice = alive(mouth(n(degrees), worried ? 0.08 : 0.05))
+    .s('triangle')
     .velocity(rand.range(0.8, 1))
-    .gain(0.28),
-  ruhig: (p) => mouth(p, 0.04) // soft coo with a small upward scoop
-    .scale('C5:major:pentatonic')
-    .s('sawtooth')
-    .penv(perlin.range(1.5, 3)).pattack(0.1)
-    .attack(0.02).decay(0.2).sustain(0.6).release(0.2)
-    .velocity(rand.range(0.8, 1))
-    .gain(0.18),
-  fröhlich: (p) => mouth(p, 0.02) // bright chirp that scoops up
-    .scale('C5:major:pentatonic')
-    .s('sawtooth')
-    .penv(perlin.range(3, 6)).pattack(0.06)
-    .attack(0.01).decay(0.12).sustain(0.6).release(0.15)
-    .velocity(rand.range(0.75, 1))
-    .gain(0.16),
+    .pan(0.45)
+    .room(0.35)
+    .roomsize(ROOMSIZE);
+
+  return worried
+    ? voice // soft, plaintive: minor, gently sagging into each note
+        .scale('C5:minor:pentatonic')
+        .penv(-1.5).pattack(0.2)
+        .attack(0.05).decay(0.3).sustain(0.6).release(0.4)
+        .lpf(2500).lpenv(1.5)
+        .gain(0.3)
+    : voice // bright, major, scooping up into each note
+        .scale('C5:major:pentatonic')
+        .penv(2).pattack(0.1)
+        .attack(0.03).decay(0.2).sustain(0.6).release(0.3)
+        .lpf(3500).lpenv(2)
+        .gain(0.28);
+}
+
+// ----- NEED MOTIFS ---------------------------------------------------------
+// One cycle each. sev = severity 0..1 (louder / denser when more urgent).
+export const MOTIFS = {
+  // All good: bird-like chirps (nearly pure sine with a fast upward sweep).
+  ok: () =>
+    n('[4 7] ~ 9 ~')
+      .scale('C6:major:pentatonic')
+      .s('sine')
+      .penv(perlin.range(4, 7)).pattack(0.05)
+      .attack(0.01).decay(0.15).sustain(0.3).release(0.2)
+      .vib(6).vibmod(0.15)
+      .gain(0.22)
+      .room(0.4).roomsize(ROOMSIZE),
+
+  // Too dry: dry, husky "khh khh khh" coughs (filtered noise, falling),
+  // over crackling dry soil. Almost no reverb: dry sounds dry.
+  durst: (sev) =>
+    stack(
+      s('pink pink pink ~')
+        .bpf('2200 1800 1400').bpq(3)
+        .attack(0.008).decay(0.14).sustain(0).release(0.08)
+        .gain(lerp(0.35, 0.5, sev)),
+      s('crackle')
+        .density(lerp(0.05, 0.2, sev))
+        .attack(0.1).sustain(1).release(0.3)
+        .hpf(1500)
+        .gain(lerp(0.08, 0.18, sev)),
+    ).room(0.08).roomsize(ROOMSIZE),
+
+  // Too wet: a soft, muffled, wobbling voice "under water", with bubbles.
+  nass: (sev) =>
+    stack(
+      n('0@2 ~ 1@2 ~')
+        .scale('C4:minor:pentatonic')
+        .s('triangle')
+        .attack(0.08).decay(0.3).sustain(0.8).release(0.5)
+        .lpf(800)
+        .vib(5).vibmod(lerp(0.3, 0.7, sev))
+        .gain(0.3),
+      n(irand(5).segment(8))
+        .scale('C4:major:pentatonic')
+        .s('sine')
+        .penv(rand.range(8, 16)).pattack(0.05)
+        .attack(0.005).decay(0.08).sustain(0).release(0.06)
+        .lpf(1500)
+        .gain(0.12)
+        .pan(rand)
+        .degradeBy(lerp(0.5, 0.1, sev)),
+    ).room(0.5).roomsize(ROOMSIZE),
+
+  // Too dark: one long, slow, breathy yawn that slides down a fifth.
+  dunkel: (sev) =>
+    alive(n('7@3 ~'), 0.2)
+      .scale('C4:minor:pentatonic')
+      .s('triangle')
+      .penv(-7).pattack(0.9)
+      .attack(0.2).decay(0.5).sustain(0.7).release(0.7)
+      .lpf(lerp(2000, 1200, sev))
+      .gain(0.3)
+      .room(0.35).roomsize(ROOMSIZE),
+
+  // Too cold: a shivering "brrrr" (a held tone with fast, deep vibrato)
+  // plus soft clicking like chattering teeth.
+  kalt: (sev) =>
+    stack(
+      n('4@3 ~')
+        .scale('C5:minor:pentatonic')
+        .s('triangle')
+        .attack(0.05).decay(0.2).sustain(0.8).release(0.3)
+        .vib(13).vibmod(lerp(0.3, 0.6, sev))
+        .lpf(2500)
+        .gain(0.22),
+      s('[brown*12]@3 ~')
+        .attack(0.001).decay(0.025).sustain(0).release(0.01)
+        .hpf(2500)
+        .gain(lerp(0.15, 0.3, sev)),
+    ).room(0.15).roomsize(ROOMSIZE),
+
+  // Too warm: rhythmic panting (breath bursts) over a sluggish, sagging tone.
+  heiss: (sev) =>
+    stack(
+      s('pink pink ~ pink pink ~')
+        .attack(0.04).decay(0.15).sustain(0).release(0.12)
+        .bpf(1400).bpq(2)
+        .gain(lerp(0.25, 0.4, sev)),
+      alive(n('2@4'), 0.1)
+        .scale('C4:minor:pentatonic')
+        .s('triangle')
+        .penv(-2).pattack(1)
+        .attack(0.3).sustain(0.8).release(0.5)
+        .lpf(1400)
+        .gain(0.14),
+    ).room(0.25).roomsize(ROOMSIZE),
 };
-
-// Quiet bed under each call, in the mood's mode: a soft chord + water drone.
-const PAD = { unwohl: '[-2,0,2]', ruhig: '[0,2,4]', fröhlich: '[0,2,4]' };
-const DRONE = '[c2,g2]';
-
-const ECHO_DELAY = 3 / 8; // cycles until the echo answers
 
 // ----- ONE CALL ------------------------------------------------------------
 /**
  * Returns the haps of one call: [{ hap, begin }] with begin in cycles from now.
+ * Name call in cycle 0, need motif in cycle 1 (and again in cycle 2 if urgent).
  * `count` (the press counter) varies the random parts between presses.
+ * `forced` (a key of MOTIFS) plays that motif regardless of the sensors (listening test).
  * Must be called after initStrudel() (string -> mini-notation parsing is set up there).
  */
-export function callHaps(callIdx, count = 0) {
-  const name = MOODS[mood()];
-  const calls = PHRASES[name];
-  // spannung: a restless plant sometimes says something unexpected.
-  const idx = Math.random() < map.surprise() ? Math.floor(Math.random() * calls.length) : callIdx;
+export function callHaps(count = 0, forced = null) {
+  const cur = need();
+  const name = forced ?? cur.name ?? 'ok';
+  const sev = forced ? 0.7 : cur.severity;
+  const worried = name !== 'ok';
 
-  // Scale degrees of the call: licht transposes it, spannung mutates it.
-  // (perlin.fast(7) instead of rand so pitch and stutter don't use the same randomness)
-  const degrees = reify(calls[idx % calls.length])
-    .add(ref(map.pitch)) // licht: pitch
-    .add(perlin.fast(7).range(-1, 1).mul(ref(map.jitter)).round()) // spannung: wandering pitch
-    .sometimesBy(ref(map.stutter), (x) => x.ply(2)); // spannung: stutter
-
-  // Voice: mood character first, then the sensor-driven qualities on top.
-  const voice = STYLES[name](n(degrees))
-    .lpf(ref(map.lpf)).lpenv(ref(map.mouth)) // licht: brightness / mouth
-    .clip(ref(map.length)) // wasser: staccato <-> legato
-    .noise(ref(map.rasp)) // wasser: raspy when dry
-    .vib(ref(map.vibRate)) // temp: vibrato speed
-    .vibmod(ref(map.wobble)) // wasser: vibrato depth
-    .pan(0.45);
-
-  // Chatter: quiet echo answering from the side; more water = more chatter.
-  const chatter = voice
-    .velocity(0.25)
-    .lpf(ref(() => map.lpf() * 0.7))
-    .pan(0.8)
-    .degradeBy(ref(map.sparsity));
-
-  // Water you can hear: droplets ("plip" = sine sweeping up fast) when wet,
-  // dry soil crackling when dry.
-  const water = stack(
-    n(irand(8).segment(8)).scale('C6:major:pentatonic')
-      .s('sine').penv(14).pattack(0.035)
-      .attack(0.002).decay(0.07).sustain(0).release(0.05)
-      .gain(0.1).pan(rand)
-      .degradeBy(ref(map.drops)),
-    s('crackle').density(0.05)
-      .attack(0.2).sustain(1).release(0.3)
-      .hpf(1200).gain(ref(map.crackle)),
-  );
-
-  const bed = stack(
-    n(PAD[name]).scale(`C3:${name === 'unwohl' ? 'minor' : 'major'}:pentatonic`)
-      .s('triangle').attack(0.3).release(1.5).gain(0.05).lpf(ref(() => map.lpf() * 0.5)),
-    note(DRONE).s('triangle').attack(0.3).release(1.5).lpf(400).gain(ref(map.droneGain)),
-  );
-
-  // Query one cycle. Strudel's randomness is seeded by time, so the queried
-  // cycle picks the random "take": the press counter gives a fresh one per
-  // press, the voltage level (spannung) shifts it. Times are shifted to start at 0.
-  const cycle = count + map.variant();
-  const query = (pat, delay = 0) =>
+  // Strudel's randomness is seeded by time, so the queried cycle picks the
+  // random "take": the press counter gives a fresh one per press, the voltage
+  // level (spannung) shifts it. Times are shifted so the call starts at `delay`.
+  const cycle = count * 3 + map.variant();
+  const query = (pat, delay, cyc = cycle) =>
     pat
-      .room(ref(map.room)).roomsize(2.5)
-      .queryArc(cycle, cycle + 1)
+      .queryArc(cyc, cyc + 1)
       .filter((h) => h.hasOnset())
-      .map((hap) => ({ hap, begin: hap.whole.begin.valueOf() - cycle + delay }));
+      .map((hap) => ({ hap, begin: hap.whole.begin.valueOf() - cyc + delay }));
 
-  return [...query(voice), ...query(chatter, ECHO_DELAY), ...query(water), ...query(bed)];
+  const motif = MOTIFS[name](sev);
+  const haps = [...query(nameCall(worried), 0), ...query(motif, 1)];
+  if (worried && sev > URGENT) haps.push(...query(motif, 2, cycle + 1));
+  return haps;
 }
